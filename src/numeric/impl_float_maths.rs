@@ -100,7 +100,21 @@ where
         fn recip
         /// Square root of each element.
         fn sqrt
-        /// `e^x` of each element (exponential function).
+        /// `e^x` of each real floating-point element.
+        ///
+        /// With `num-complex`'s default features, apply the scalar exponential to
+        /// complex elements using [`mapv`](Self::mapv).
+        ///
+        /// ```
+        /// use ndarray::array;
+        /// use num_complex::Complex64;
+        /// use std::f64::consts::FRAC_PI_2;
+        ///
+        /// let z = array![Complex64::new(0.0, 0.0), Complex64::new(0.0, FRAC_PI_2)];
+        /// let result = z.mapv(Complex64::exp);
+        /// assert_eq!(result[0], Complex64::new(1.0, 0.0));
+        /// assert!((result[1] - Complex64::i()).norm() < 1e-12);
+        /// ```
         fn exp
         /// `2^x` of each element.
         fn exp2
