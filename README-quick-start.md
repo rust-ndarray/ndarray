@@ -1,6 +1,6 @@
 # Quickstart tutorial
 
-If you are familiar with Python Numpy, do check out this [For Numpy User Doc](https://docs.rs/ndarray/0.13.0/ndarray/doc/ndarray_for_numpy_users/index.html)
+If you are familiar with Python Numpy, do check out this [For Numpy User Doc](https://docs.rs/ndarray/latest/ndarray/doc/ndarray_for_numpy_users/index.html)
 after you go through this tutorial. 
 
 You can use [play.integer32.com](https://play.integer32.com/) to immediately try out the examples.
@@ -91,7 +91,7 @@ fn main() {
 use ndarray::prelude::*;
 use ndarray::{Array, Ix3};
 fn main() {
-  let a = Array::<f64, _>::linspace(0.0..=5.0, 11);
+  let a = Array::<f64, _>::linspace(0.0,5.0, 11);
   println!("{:?}", a);
 }
 ```
@@ -100,7 +100,7 @@ The output is:
 [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0], shape=[11], strides=[1], layout=C | F (0x3), const ndim=1
 ```
 
-Common array initializing methods include [`range`](https://docs.rs/ndarray/0.13.0/ndarray/struct.ArrayBase.html#method.range), [`logspace`](https://docs.rs/ndarray/0.13.0/ndarray/struct.ArrayBase.html#method.logspace), [`eye`](https://docs.rs/ndarray/0.13.0/ndarray/struct.ArrayBase.html#method.eye), [`ones`](https://docs.rs/ndarray/0.13.0/ndarray/struct.ArrayBase.html#method.ones)...
+Common array initializing methods include [`range`](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html#method.range), [`logspace`](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html#method.logspace), [`eye`](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html#method.eye), [`ones`](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html#method.ones)...
 
 ## Basic operations
 
@@ -197,7 +197,7 @@ use ndarray::Array;
 fn main() {
     let a = Array::range(0., 10., 1.);
 
-    let mut a = a.mapv(|a: f64| a.powi(3));  // numpy equivlant of `a ** 3`; https://doc.rust-lang.org/nightly/std/primitive.f64.html#method.powi
+    let mut a = a.mapv(|a: f64| a.powi(3));  // numpy equivalant of `a ** 3`; https://doc.rust-lang.org/nightly/std/primitive.f64.html#method.powi
 
     println!("{}", a);
 
@@ -206,7 +206,7 @@ fn main() {
 
     println!("{}", a.slice(s![2..5]));
 
-    a.slice_mut(s![..6;2]).fill(1000.);  // numpy equivlant of `a[:6:2] = 1000`
+    a.slice_mut(s![..6;2]).fill(1000.);  // numpy equivalant of `a[:6:2] = 1000`
     println!("{}", a);
 
     for i in a.iter() {
@@ -224,7 +224,7 @@ The output is:
 9.999999999999998, 1, 9.999999999999998, 3, 9.999999999999998, 4.999999999999999, 5.999999999999999, 6.999999999999999, 7.999999999999999, 8.999999999999998,
 ```
 
-For more info about iteration see [Loops, Producers, and Iterators](https://docs.rs/ndarray/0.13.0/ndarray/struct.ArrayBase.html#loops-producers-and-iterators)
+For more info about iteration see [Loops, Producers, and Iterators](https://docs.rs/ndarray/latest/ndarray/struct.ArrayBase.html#loops-producers-and-iterators)
 
 Let's try a iterating over a 3D array with elements of type `isize`. This is how you index it: 
 ```rust
