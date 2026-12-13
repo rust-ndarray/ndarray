@@ -83,7 +83,12 @@ where
     F: Float,
 {
     let (a, b, num_steps) = match (range.start_bound(), range.end_bound()) {
-        (a, Bound::Included(b)) => (a, b, F::from(n - 1).expect("Converting number of steps to `A` must not fail.")),
+        (a, Bound::Included(b)) => (
+            a,
+            b,
+            F::from(n.saturating_sub(1))
+                .expect("Converting number of steps to `A` must not fail."),
+        ),
         (a, Bound::Excluded(b)) => (a, b, F::from(n).expect("Converting number of steps to `A` must not fail.")),
     };
 
@@ -125,5 +130,20 @@ where F: Float
              different from the sign of `step`.",
         ),
         index: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    use super::linspace;
+
+    #[test]
+    fn empty_and_single()
+    {
+        assert_eq!(linspace(0.0..=1.0, 0).collect::<Vec<f64>>(), Vec::<f64>::new());
+        assert_eq!(linspace(0.0..1.0, 0).collect::<Vec<f64>>(), Vec::<f64>::new());
+        assert_eq!(linspace(0.0..=1.0, 1).collect::<Vec<f64>>(), vec![0.0]);
+        assert_eq!(linspace(0.0..1.0, 1).collect::<Vec<f64>>(), vec![0.0]);
     }
 }
