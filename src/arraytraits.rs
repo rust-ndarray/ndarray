@@ -18,6 +18,7 @@ use std::{iter::FromIterator, slice};
 
 use crate::imp_prelude::*;
 use crate::Arc;
+use crate::ArrayPartsSized;
 
 use crate::{
     dimension,
@@ -486,21 +487,18 @@ where
 // follow the usual inherited mutability rules, as we do with
 // Vec, &[] and &mut []
 
-/// `ArrayBase` is `Sync` when the storage type is.
-unsafe impl<S, D> Sync for ArrayBase<S, D>
-where
-    S: Sync + Data,
-    D: Sync,
-{
-}
+// `ArrayBase` is `Send` / `Sync` when the storage type and dimension are. This
+// is left to the auto traits, via the impls below for its array parts field.
+//
+// An explicit `impl<S, D> Send for ArrayBase<S, D>` only applies when the third
+// type parameter equals `S::Elem`. The auto trait check of a future erases
+// lifetimes, so it cannot show that equality for element types with lifetimes.
+//
+// These are only for the sized variant, used by `ArrayBase`. They do not apply
+// to `LayoutRef` and `RawRef`, which wrap the unsized variant.
+unsafe impl<A, D> Sync for ArrayPartsSized<A, D> where D: Sync {}
 
-/// `ArrayBase` is `Send` when the storage type is.
-unsafe impl<S, D> Send for ArrayBase<S, D>
-where
-    S: Send + Data,
-    D: Send,
-{
-}
+unsafe impl<A, D> Send for ArrayPartsSized<A, D> where D: Send {}
 
 unsafe impl<A, D> Sync for ArrayRef<A, D> where A: Sync {}
 
