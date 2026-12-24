@@ -24,7 +24,7 @@ fn futures_holding_arrays_of_borrows_are_send()
         let mut a: Array1<&'static str> = arr1(&["a"]);
         let view = a.view_mut();
         pause().await;
-        drop(view);
+        let _ = view.len();
     });
     // Holding a reference across the await point needs `Sync`
     assert_send(async {
