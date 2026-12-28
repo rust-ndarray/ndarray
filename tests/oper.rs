@@ -459,6 +459,18 @@ fn mat_mul_rev()
     assert_eq!(c1, c2);
 }
 
+#[test]
+fn gen_mat_mul_empty_inner_dim_scales_only_the_output_view()
+{
+    let a = Array2::<f64>::zeros((2, 0));
+    let b = Array2::<f64>::zeros((0, 2));
+    let mut c = array![[0., 1., 2., 3., 4.], [5., 6., 7., 8., 9.]];
+
+    // The product is zero, but beta still applies to the four selected entries.
+    general_mat_mul(1., &a, &b, -2., &mut c.slice_mut(s![..;-1, 1..;2]));
+    assert_eq!(c, array![[0., -2., 2., -6., 4.], [5., -12., 7., -16., 9.]]);
+}
+
 // Check that matrix multiplication supports arrays with zero rows or columns
 #[test]
 fn mat_mut_zero_len()
