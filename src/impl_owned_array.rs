@@ -873,6 +873,10 @@ pub(crate) unsafe fn drop_unreachable_raw<A, D>(
 ) where D: Dimension
 {
     let self_len = self_.len();
+    if self_len == 0 {
+        std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(data_ptr.as_ptr(), data_len));
+        return;
+    }
 
     for i in 0..self_.ndim() {
         if self_.stride_of(Axis(i)) < 0 {
