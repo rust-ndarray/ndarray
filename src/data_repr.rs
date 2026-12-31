@@ -148,16 +148,49 @@ where A: Clone
 
     fn clone_from(&mut self, other: &Self)
     {
-        let mut v = self.take_as_vec();
         let other = other.as_slice();
+        if other.len() > self.capacity {
+            // Allocate and clone into a new buffer before touching `self` so an unwind
+            // leaves `self` (and any enclosing `ArrayBase` pointer) intact.
+            *self = Self::from(other.to_owned());
+            return;
+        }
+
+        // Keep ownership attached to `self` via a drop guard so an unwind during
+        // `clone_from_slice` / `extend_from_slice` restores the buffer at the same
+        // address instead of freeing it while `ArrayBase` still holds `parts.ptr`.
+        struct RestoreOnDrop<'a, A>
+        {
+            repr: &'a mut OwnedRepr<A>,
+            vec: ManuallyDrop<Vec<A>>,
+        }
+
+        impl<A> Drop for RestoreOnDrop<'_, A>
+        {
+            fn drop(&mut self)
+            {
+                let vec = unsafe { ManuallyDrop::take(&mut self.vec) };
+                *self.repr = OwnedRepr::from(vec);
+            }
+        }
+
+        let mut guard = RestoreOnDrop {
+            vec: ManuallyDrop::new(self.take_as_vec()),
+            repr: self,
+        };
+        let v = &mut *guard.vec;
 
         if v.len() > other.len() {
+            // Clone in-place before truncating so a panic in `clone_from` preserves all
+            // existing elements and length.
+            v[..other.len()].clone_from_slice(other);
             v.truncate(other.len());
+        } else {
+            let (front, back) = other.split_at(v.len());
+            v.clone_from_slice(front);
+            // `other.len() <= self.capacity`, so `extend_from_slice` will not reallocate.
+            v.extend_from_slice(back);
         }
-        let (front, back) = other.split_at(v.len());
-        v.clone_from_slice(front);
-        v.extend_from_slice(back);
-        *self = Self::from(v);
     }
 }
 
