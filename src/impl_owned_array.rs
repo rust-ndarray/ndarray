@@ -624,7 +624,9 @@ where D: Dimension
         let len_to_append = array.len();
 
         let mut res_dim = self_dim;
-        res_dim[axis.index()] += array_dim[axis.index()];
+        res_dim[axis.index()] = res_dim[axis.index()]
+            .checked_add(array_dim[axis.index()])
+            .ok_or_else(|| ShapeError::from_kind(ErrorKind::Overflow))?;
         let new_len = dimension::size_of_shape_checked(&res_dim)?;
 
         if len_to_append == 0 {
@@ -632,7 +634,15 @@ where D: Dimension
             // either the dimension increment is zero, or there is an existing
             // zero in another axis in self.
             debug_assert_eq!(self.len(), new_len);
-            self.parts.dim = res_dim;
+            if array_dim[axis.index()] != 0 {
+                // `self` is empty and growing along `axis`. Reset strides to zero so all
+                // pointer offsets along all axes remain in-bounds of the existing allocation
+                // and cannot overflow (ArrayBase invariant #4).
+                debug_assert!(self.is_empty());
+                self.parts.strides = D::zeros(res_dim.ndim());
+                self.parts.dim = res_dim;
+            }
+            debug_assert!(self.pointer_is_inbounds());
             return Ok(());
         }
 
@@ -836,7 +846,9 @@ where D: Dimension
 
         // Make sure new capacity is still in bounds
         let mut res_dim = self_dim;
-        res_dim[axis.index()] += additional;
+        res_dim[axis.index()] = res_dim[axis.index()]
+            .checked_add(additional)
+            .ok_or_else(|| ShapeError::from_kind(ErrorKind::Overflow))?;
         let new_len = dimension::size_of_shape_checked(&res_dim)?;
 
         // Check whether len_to_append would cause an overflow

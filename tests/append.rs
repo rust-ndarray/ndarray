@@ -451,3 +451,214 @@ fn zero_dimensional_ok()
     a.push(Axis(0), one).unwrap();
     assert_eq!(a, array![2, 1, 1]);
 }
+
+#[test]
+fn append_empty_negative_stride_stays_in_bounds()
+{
+    // Regression test for issue #1638:
+    // Appending an empty view along a growing axis of an empty array with a
+    // negative stride must not leave the strides invalid for the new shape.
+    let shape = (2, 0).strides((usize::MAX, 102));
+    let buf = vec![0u8; 2];
+    let base_addr = buf.as_ptr() as usize;
+    let end_addr = base_addr + buf.len();
+    let mut array = Array::from_shape_vec(shape, buf).unwrap();
+
+    array
+        .append(Axis(0), ArrayView2::from_shape((100, 0), &[]).unwrap())
+        .unwrap();
+    assert_eq!(array.shape(), &[102, 0]);
+
+    let slice_mut = array.as_slice_memory_order_mut().unwrap();
+    assert!(slice_mut.is_empty());
+    let ptr_mut = slice_mut.as_ptr() as usize;
+    assert!(ptr_mut >= base_addr && ptr_mut <= end_addr);
+
+    let slice = array.as_slice_memory_order().unwrap();
+    assert!(slice.is_empty());
+    let ptr = slice.as_ptr() as usize;
+    assert!(ptr >= base_addr && ptr <= end_addr);
+    assert_eq!(array.strides(), &[0, 0]);
+
+    let mut cloned = array.clone();
+    assert_eq!(cloned.shape(), &[102, 0]);
+    assert_eq!(cloned.strides(), &[0, 0]);
+    cloned.invert_axis(Axis(0));
+    assert_eq!(cloned.as_slice_memory_order_mut(), Some(&mut [][..]));
+
+    array.invert_axis(Axis(0));
+    let inv_ptr = array.as_ptr() as usize;
+    assert!(inv_ptr >= base_addr && inv_ptr <= end_addr);
+    assert_eq!(array.as_slice_memory_order_mut(), Some(&mut [][..]));
+
+    let (raw_vec, offset) = array.into_raw_vec_and_offset();
+    assert_eq!(raw_vec, vec![0u8; 2]);
+    assert_eq!(offset, None);
+}
+
+#[test]
+fn append_empty_positive_and_sliced_strides_stay_in_bounds()
+{
+    // Custom positive stride on empty array
+    {
+        let shape = (2, 0).strides((1, 102));
+        let buf = vec![0u8; 2];
+        let base_addr = buf.as_ptr() as usize;
+        let end_addr = base_addr + buf.len();
+        let mut array = Array::from_shape_vec(shape, buf).unwrap();
+
+        array
+            .append(Axis(0), ArrayView2::from_shape((100, 0), &[]).unwrap())
+            .unwrap();
+        assert_eq!(array.shape(), &[102, 0]);
+        assert_eq!(array.strides(), &[0, 0]);
+
+        array.invert_axis(Axis(0));
+        let ptr = array.as_ptr() as usize;
+        assert!(ptr >= base_addr && ptr <= end_addr);
+        assert_eq!(array.as_slice_memory_order_mut(), Some(&mut [][..]));
+
+        let sub = array.slice(s![100.., ..]);
+        let sub_ptr = sub.as_ptr() as usize;
+        assert!(sub_ptr >= base_addr && sub_ptr <= end_addr);
+    }
+
+    // Ordinary sliced array without custom strides (still has non-zero stride along Axis(0))
+    {
+        let mut array = Array2::<u8>::zeros((2, 5));
+        let base_addr = array.as_ptr() as usize;
+        let end_addr = base_addr + 10;
+        array.slice_collapse(s![.., 0..0]);
+        assert_eq!(array.shape(), &[2, 0]);
+        assert_eq!(array.strides(), &[5, 0]);
+
+        array
+            .append(Axis(0), ArrayView2::from_shape((100, 0), &[]).unwrap())
+            .unwrap();
+        assert_eq!(array.shape(), &[102, 0]);
+        assert_eq!(array.strides(), &[0, 0]);
+
+        array.invert_axis(Axis(0));
+        let ptr = array.as_ptr() as usize;
+        assert!(ptr >= base_addr && ptr <= end_addr);
+        assert_eq!(array.as_slice_memory_order_mut(), Some(&mut [][..]));
+    }
+
+    // Huge stride on length-1 axis of zero-capacity empty array
+    {
+        let shape = (1, 0).strides((isize::MAX as usize, 102));
+        let mut array = Array::<u8, _>::from_shape_vec(shape, vec![]).unwrap();
+        array
+            .append(Axis(0), ArrayView2::from_shape((100, 0), &[]).unwrap())
+            .unwrap();
+        assert_eq!(array.shape(), &[101, 0]);
+        assert_eq!(array.strides(), &[0, 0]);
+        array.invert_axis(Axis(0));
+        assert_eq!(array.as_slice_memory_order_mut(), Some(&mut [][..]));
+    }
+
+    // Via push / push_row on empty array with negative stride
+    {
+        let shape = (2, 0).strides((usize::MAX, 102));
+        let buf = vec![0u8; 2];
+        let base_addr = buf.as_ptr() as usize;
+        let end_addr = base_addr + buf.len();
+        let mut array = Array::from_shape_vec(shape, buf).unwrap();
+
+        array.push_row(aview1(&[])).unwrap();
+        assert_eq!(array.shape(), &[3, 0]);
+        assert_eq!(array.strides(), &[0, 0]);
+        array.invert_axis(Axis(0));
+        let ptr = array.as_ptr() as usize;
+        assert!(ptr >= base_addr && ptr <= end_addr);
+        assert_eq!(array.as_slice_memory_order_mut(), Some(&mut [][..]));
+    }
+}
+
+#[test]
+fn append_empty_dim_overflow_errors()
+{
+    let mut array = Array2::<u8>::zeros((2, 0));
+    let huge = ArrayView2::<u8>::from_shape((isize::MAX as usize, 0), &[]).unwrap();
+    assert_eq!(
+        array.append(Axis(0), huge),
+        Err(ShapeError::from_kind(ErrorKind::Overflow))
+    );
+    assert_eq!(array.shape(), &[2, 0]);
+}
+
+#[test]
+fn append_empty_drop_and_subsequent_nonempty_append()
+{
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct DropCounter(Rc<Cell<usize>>);
+    impl Drop for DropCounter
+    {
+        fn drop(&mut self)
+        {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    // Dropping the array directly after empty append
+    {
+        let drops = Rc::new(Cell::new(0));
+        let shape = (2, 0).strides((usize::MAX, 102));
+        let mut array =
+            Array::from_shape_vec(shape, vec![DropCounter(drops.clone()), DropCounter(drops.clone())]).unwrap();
+        let empty = ArrayView2::<DropCounter>::from_shape((100, 0), &[]).unwrap();
+        array.append(Axis(0), empty).unwrap();
+        assert_eq!(drops.get(), 0);
+        drop(array);
+        assert_eq!(drops.get(), 2);
+    }
+
+    // Consuming via into_iter (exercises drop_unreachable_raw)
+    {
+        let drops = Rc::new(Cell::new(0));
+        let shape = (2, 0).strides((usize::MAX, 102));
+        let mut array =
+            Array::from_shape_vec(shape, vec![DropCounter(drops.clone()), DropCounter(drops.clone())]).unwrap();
+        let empty = ArrayView2::<DropCounter>::from_shape((100, 0), &[]).unwrap();
+        array.append(Axis(0), empty).unwrap();
+        assert_eq!(array.into_iter().count(), 0);
+        assert_eq!(drops.get(), 2);
+    }
+
+    // Subsequent non-empty append along the zero-length axis
+    {
+        let drops = Rc::new(Cell::new(0));
+        let shape = (2, 0).strides((usize::MAX, 102));
+        let mut array =
+            Array::from_shape_vec(shape, vec![DropCounter(drops.clone()), DropCounter(drops.clone())]).unwrap();
+        let empty = ArrayView2::<DropCounter>::from_shape((3, 0), &[]).unwrap();
+        array.append(Axis(0), empty).unwrap();
+        assert_eq!(array.shape(), &[5, 0]);
+
+        let fill_item = DropCounter(drops.clone());
+        let fill = Array2::from_elem((5, 2), fill_item);
+        array.append(Axis(1), fill.view()).unwrap();
+        assert_eq!(array.shape(), &[5, 2]);
+        assert_eq!(array.len(), 10);
+        // The 2 unreachable elements from the original backing buffer must have been dropped.
+        assert_eq!(drops.get(), 2);
+        drop(fill);
+        drop(array);
+        assert_eq!(drops.get(), 2 + 10 + 10);
+    }
+}
+
+#[test]
+fn append_zero_increment_preserves_nonempty_array()
+{
+    let mut a = array![[1, 2, 3], [4, 5, 6]];
+    a.invert_axis(Axis(0));
+    let strides_before = a.strides().to_vec();
+    let empty = ArrayView2::<i32>::from_shape((0, 3), &[]).unwrap();
+    a.append(Axis(0), empty).unwrap();
+    assert_eq!(a, array![[4, 5, 6], [1, 2, 3]]);
+    assert_eq!(a.strides(), strides_before.as_slice());
+}

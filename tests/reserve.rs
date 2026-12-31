@@ -68,3 +68,19 @@ fn reserve_2d_inverted_with_data()
     assert!(raw_vec.capacity() >= 3 * 100);
     assert_eq!(offset, Some(1));
 }
+
+#[test]
+fn reserve_empty_axis_overflow_errors()
+{
+    use ndarray::{ErrorKind, ShapeError};
+
+    let mut a = Array2::<u8>::zeros((2, 0));
+    assert_eq!(
+        a.reserve(Axis(0), usize::MAX),
+        Err(ShapeError::from_kind(ErrorKind::Overflow))
+    );
+    assert_eq!(
+        a.reserve(Axis(0), isize::MAX as usize),
+        Err(ShapeError::from_kind(ErrorKind::Overflow))
+    );
+}
