@@ -3237,8 +3237,23 @@ impl<A, D: Dimension> ArrayRef<A, D>
     pub fn accumulate_axis_inplace<F>(&mut self, axis: Axis, mut f: F)
     where F: FnMut(&A, &mut A)
     {
-        if self.len_of(axis) <= 1 {
+        let len = self.len_of(axis);
+        if len <= 1 {
             return;
+        }
+        // In standard layout the last axis forms contiguous lanes. Walk each
+        // lane once, carrying the previous element into the next call.
+        if axis.index() == self.ndim() - 1 {
+            if let Some(slice) = self.as_slice_mut() {
+                for lane in slice.chunks_exact_mut(len) {
+                    let (mut prev, rest) = lane.split_first_mut().unwrap();
+                    for curr in rest {
+                        f(prev, curr);
+                        prev = curr;
+                    }
+                }
+                return;
+            }
         }
         let mut curr = self.raw_view_mut(); // mut borrow of the array here
         let mut prev = curr.raw_view(); // derive further raw views from the same borrow

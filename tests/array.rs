@@ -2363,6 +2363,14 @@ fn test_map_axis()
 }
 
 #[test]
+fn test_accumulate_axis_inplace_contiguous_lanes()
+{
+    let mut a = array![[1, 2, 3], [4, 5, 6]].into_dyn();
+    a.accumulate_axis_inplace(Axis(1), |&prev, curr| *curr += 10 * prev);
+    assert_eq!(a, array![[1, 12, 123], [4, 45, 456]].into_dyn());
+}
+
+#[test]
 fn test_accumulate_axis_inplace_noop()
 {
     let mut a = Array2::<u8>::zeros((0, 3));
