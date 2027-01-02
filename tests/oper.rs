@@ -869,3 +869,159 @@ fn kron_i64()
     let r = arr2(&[[0, 1, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0]]);
     assert_eq!(kron(&a, &b), r);
 }
+
+#[test]
+fn gen_mat_vec_mul_col_major_blocked_axpy()
+{
+    use ndarray::linalg::general_mat_vec_mul;
+
+    fn ref_gemv<A: LinalgScalar>(
+        alpha: A, a: &ArrayView2<A>, x: &ArrayView1<A>, beta: A, y_init: &ArrayView1<A>,
+    ) -> Array1<A>
+    {
+        let (m, k) = a.dim();
+        let mut out = Array1::zeros(m);
+        for i in 0..m {
+            let mut sum = A::zero();
+            for j in 0..k {
+                sum = sum + (alpha * x[j]) * a[(i, j)];
+            }
+            out[i] = if beta.is_zero() { sum } else { y_init[i] * beta + sum };
+        }
+        out
+    }
+
+    // Exact dyadic f64 across boundary row/column counts (including k = 0 and all k % 4).
+    for &m in &[0usize, 1, 2, 3, 4, 7, 17] {
+        for k in 0..=11usize {
+            let mut a_f = Array2::<f64>::zeros((m, k).f());
+            let mut a_c = Array2::<f64>::zeros((k, m));
+            for i in 0..m {
+                for j in 0..k {
+                    let v = (((i * 7 + j * 13) % 15) as f64 - 7.0) * 0.25;
+                    a_f[(i, j)] = v;
+                    a_c[(j, i)] = v;
+                }
+            }
+            let x = Array1::from_iter((0..k).map(|j| ((j % 9) as f64 - 4.0) * 0.5));
+            let y_init = Array1::from_iter((0..m).map(|i| ((i % 7) as f64 - 3.0) * 0.25));
+
+            // beta = 0 must overwrite y without reading pre-existing NaNs.
+            let mut y_b0 = Array1::from_elem(m, f64::NAN);
+            general_mat_vec_mul(1.5, &a_f, &x, 0.0, &mut y_b0);
+            assert_eq!(y_b0, ref_gemv(1.5, &a_f.view(), &x.view(), 0.0, &y_init.view()));
+
+            // beta != 0 (covers k == 0 beta scaling and k > 0 accumulation).
+            let mut y_b = y_init.clone();
+            general_mat_vec_mul(1.5, &a_f, &x, -0.5, &mut y_b);
+            assert_eq!(y_b, ref_gemv(1.5, &a_f.view(), &x.view(), -0.5, &y_init.view()));
+
+            // alpha = 0 with beta != 0.
+            let mut y_a0 = y_init.clone();
+            general_mat_vec_mul(0.0, &a_f, &x, 2.0, &mut y_a0);
+            assert_eq!(y_a0, ref_gemv(0.0, &a_f.view(), &x.view(), 2.0, &y_init.view()));
+
+            // Public dot callers: F-order A.dot(&x) and C-order x.dot(&A_c) (transposed to F-order).
+            assert_eq!(a_f.dot(&x), ref_gemv(1.0, &a_f.view(), &x.view(), 0.0, &y_init.view()));
+            assert_eq!(x.dot(&a_c), ref_gemv(1.0, &a_f.view(), &x.view(), 0.0, &y_init.view()));
+        }
+    }
+
+    // Single-impulse test across every (i, j) catches any dropped/swapped lane or column.
+    let (m, k) = (9usize, 11usize);
+    let mut a_imp = Array2::<f64>::zeros((m, k).f());
+    let mut x_imp = Array1::<f64>::zeros(k);
+    let y_base = Array1::from_iter((0..m).map(|i| (i as f64) * 0.25));
+    for j in 0..k {
+        x_imp[j] = 2.0;
+        for i in 0..m {
+            a_imp[(i, j)] = (i + 1) as f64 * 0.5 + (j + 1) as f64 * 0.125;
+            let mut y = y_base.clone();
+            general_mat_vec_mul(1.5, &a_imp, &x_imp, -0.5, &mut y);
+            let want = ref_gemv(1.5, &a_imp.view(), &x_imp.view(), -0.5, &y_base.view());
+            assert_eq!(y, want, "impulse mismatch at (i={}, j={})", i, j);
+            a_imp[(i, j)] = 0.0;
+        }
+        x_imp[j] = 0.0;
+    }
+
+    // Special column-major layouts: reversed columns, strided columns, broadcast columns,
+    // reversed/strided x, and strided y (including k == 0).
+    let mut a_f = Array2::<f64>::zeros((9, 12).f());
+    for i in 0..9 {
+        for j in 0..12 {
+            a_f[(i, j)] = ((i * 5 + j * 3) % 11) as f64 * 0.25;
+        }
+    }
+    let x12 = Array1::from_iter((0..12).map(|j| (j as f64 - 5.0) * 0.5));
+    let y9_init = Array1::from_iter((0..9).map(|i| (i as f64 - 4.0) * 0.25));
+
+    // Reversed columns + reversed x
+    {
+        let av = a_f.slice(s![.., ..;-1]);
+        let xv = x12.slice(s![..;-1]);
+        let mut y = y9_init.clone();
+        general_mat_vec_mul(1.25, &av, &xv, 0.5, &mut y);
+        assert_eq!(y, ref_gemv(1.25, &av, &xv, 0.5, &y9_init.view()));
+    }
+    // Strided columns + strided x
+    {
+        let av = a_f.slice(s![.., ..;2]);
+        let xv = x12.slice(s![..;2]);
+        let mut y = y9_init.clone();
+        general_mat_vec_mul(1.25, &av, &xv, 0.5, &mut y);
+        assert_eq!(y, ref_gemv(1.25, &av, &xv, 0.5, &y9_init.view()));
+    }
+    // Broadcasted columns (column stride 0, row stride 1)
+    {
+        let col = Array1::from_iter((0..9).map(|i| (i as f64 + 1.0) * 0.25));
+        let col2 = col.insert_axis(Axis(1));
+        let av = col2.broadcast((9, 11)).unwrap();
+        let xv = x12.slice(s![..11]);
+        let mut y = y9_init.clone();
+        general_mat_vec_mul(0.5, &av, &xv, -1.0, &mut y);
+        assert_eq!(y, ref_gemv(0.5, &av, &xv, -1.0, &y9_init.view()));
+    }
+    // Strided y fallback for both non-empty F-order matrix and k == 0
+    {
+        let mut y_buf = Array1::from_iter((0..18).map(|i| i as f64 * 0.25));
+        let y_orig = y_buf.clone();
+        {
+            let mut yv = y_buf.slice_mut(s![..;2]);
+            let y_init_s = y_orig.slice(s![..;2]);
+            general_mat_vec_mul(1.25, &a_f, &x12, 0.5, &mut yv);
+            assert_eq!(yv, ref_gemv(1.25, &a_f.view(), &x12.view(), 0.5, &y_init_s));
+        }
+        // Unselected elements of y_buf must remain untouched.
+        assert_eq!(y_buf.slice(s![1..;2]), y_orig.slice(s![1..;2]));
+
+        let a_empty = Array2::<f64>::zeros((5, 0).f());
+        let x_empty = Array1::<f64>::zeros(0);
+        let mut y_buf2 = Array1::from_iter((0..10).map(|i| i as f64));
+        let mut yv = y_buf2.slice_mut(s![..;2]);
+        general_mat_vec_mul(2.0, &a_empty, &x_empty, 3.0, &mut yv);
+        assert_eq!(yv, array![0.0, 6.0, 12.0, 18.0, 24.0]);
+    }
+
+    // Exact i32 and dyadic f32 coverage on F-order path
+    {
+        let mut ai = Array2::<i32>::zeros((11, 13).f());
+        for i in 0..11 {
+            for j in 0..13 {
+                ai[(i, j)] = ((i * 7 + j * 5) % 13) as i32 - 6;
+            }
+        }
+        let xi = Array1::from_iter((0..13).map(|j| (j as i32) - 6));
+        let yi_init = Array1::from_iter((0..11).map(|i| (i as i32) * 3 - 5));
+        let mut yi = yi_init.clone();
+        general_mat_vec_mul(3, &ai, &xi, -2, &mut yi);
+        assert_eq!(yi, ref_gemv(3, &ai.view(), &xi.view(), -2, &yi_init.view()));
+
+        let af32 = ai.mapv(|v| v as f32 * 0.25);
+        let xf32 = xi.mapv(|v| v as f32 * 0.5);
+        let yf32_init = yi_init.mapv(|v| v as f32 * 0.25);
+        let mut yf32 = yf32_init.clone();
+        general_mat_vec_mul(1.5f32, &af32, &xf32, -0.5f32, &mut yf32);
+        assert_eq!(yf32, ref_gemv(1.5f32, &af32.view(), &xf32.view(), -0.5f32, &yf32_init.view()));
+    }
+}
