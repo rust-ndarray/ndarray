@@ -1,7 +1,10 @@
 use std::marker::PhantomData;
 
+use super::assert_valid_dim_strides;
+use super::concat_axes;
 use super::Baseiter;
 use crate::imp_prelude::*;
+use crate::DimAdd;
 use crate::IntoDimension;
 use crate::Layout;
 use crate::NdProducer;
@@ -48,6 +51,54 @@ impl<'a, A, D: Dimension> Windows<'a, A, D>
             window,
             strides: window_strides,
         }
+    }
+
+    /// Returns a view such that the outer axes are the iteration axes and the
+    /// inner axes are the axes of the windows.
+    ///
+    /// The outer axes have the shape of the window iterator and the inner axes
+    /// have the shape of the windows. Windows may overlap, so the resulting
+    /// view is read-only.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use ndarray::{array, aview2, s};
+    ///
+    /// let arr = array![
+    ///     [0, 1, 2, 3],
+    ///     [4, 5, 6, 7],
+    ///     [8, 9, 10, 11],
+    /// ];
+    /// let windows = arr.windows([2, 3]).into_view();
+    /// assert_eq!(windows.shape(), &[2, 2, 2, 3]);
+    /// assert_eq!(
+    ///     windows.slice(s![0, 0, .., ..]),
+    ///     aview2(&[[0, 1, 2], [4, 5, 6]]),
+    /// );
+    /// assert_eq!(
+    ///     windows.slice(s![0, 1, .., ..]),
+    ///     aview2(&[[1, 2, 3], [5, 6, 7]]),
+    /// );
+    /// assert_eq!(
+    ///     windows.slice(s![1, 0, .., ..]),
+    ///     aview2(&[[4, 5, 6], [8, 9, 10]]),
+    /// );
+    /// assert_eq!(
+    ///     windows.slice(s![1, 1, .., ..]),
+    ///     aview2(&[[5, 6, 7], [9, 10, 11]]),
+    /// );
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the resulting view shape or stride offset overflows
+    /// `isize::MAX`.
+    pub fn into_view(self) -> ArrayView<'a, A, <D as DimAdd<D>>::Output>
+    {
+        let (dim, strides) = concat_axes(&self.base.parts.dim, &self.window, &self.base.parts.strides, &self.strides);
+        assert_valid_dim_strides::<A, _>(&dim, &strides);
+        unsafe { ArrayView::new(self.base.parts.ptr, dim, strides) }
     }
 }
 
