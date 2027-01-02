@@ -729,6 +729,50 @@ unsafe fn general_mat_vec_mul_impl<A>(
 
         /* general */
 
+        // Column-major fast path: iterate contiguous columns with 4-column blocked AXPY when
+        // `a` has unit column stride (and non-unit row stride), `m > 1`, and `y` is contiguous.
+        // This also covers `Array1::dot(&Array2)` on standard C-order matrices, which delegates
+        // to `(*rhs.t()).dot(self)` and passes a column-major view of `rhs`.
+        if m > 1 && a.strides()[1] != 1 && a.strides()[0] == 1 && y.strides()[0] == 1 {
+            let y_ptr = y.parts.ptr.as_ptr();
+            let y_slice: &mut [A] = if beta.is_zero() {
+                let y_uninit = std::slice::from_raw_parts_mut(y_ptr.cast::<MaybeUninit<A>>(), m);
+                for slot in y_uninit.iter_mut() {
+                    slot.write(A::zero());
+                }
+                std::slice::from_raw_parts_mut(y_uninit.as_mut_ptr().cast::<A>(), m)
+            } else {
+                let ys = std::slice::from_raw_parts_mut(y_ptr, m);
+                for yi in ys.iter_mut() {
+                    *yi = *yi * beta;
+                }
+                ys
+            };
+
+            let a_ptr = a.as_ptr();
+            let csa = a.strides()[1];
+            let mut j = 0;
+            while j + 4 <= k {
+                let scalars =
+                    [alpha * *x.uget(j), alpha * *x.uget(j + 1), alpha * *x.uget(j + 2), alpha * *x.uget(j + 3)];
+                let cols = [
+                    std::slice::from_raw_parts(a_ptr.offset(j as isize * csa), m),
+                    std::slice::from_raw_parts(a_ptr.offset((j + 1) as isize * csa), m),
+                    std::slice::from_raw_parts(a_ptr.offset((j + 2) as isize * csa), m),
+                    std::slice::from_raw_parts(a_ptr.offset((j + 3) as isize * csa), m),
+                ];
+                axpy_4(y_slice, cols, scalars);
+                j += 4;
+            }
+            while j < k {
+                let s = alpha * *x.uget(j);
+                let col = std::slice::from_raw_parts(a_ptr.offset(j as isize * csa), m);
+                axpy_1(y_slice, col, s);
+                j += 1;
+            }
+            return;
+        }
+
         if beta.is_zero() {
             // when beta is zero, c may be uninitialized
             Zip::from(a.outer_iter()).and(y).for_each(|row, elt| {
@@ -739,6 +783,29 @@ unsafe fn general_mat_vec_mul_impl<A>(
                 *elt = *elt * beta + row.dot(x) * alpha;
             });
         }
+    }
+}
+
+#[inline]
+fn axpy_1<A: LinalgScalar>(y: &mut [A], c0: &[A], s0: A)
+{
+    for (yi, &ai) in y.iter_mut().zip(c0) {
+        *yi = *yi + s0 * ai;
+    }
+}
+
+#[inline]
+fn axpy_4<A: LinalgScalar>(y: &mut [A], cols: [&[A]; 4], scalars: [A; 4])
+{
+    let m = y.len();
+    let [c0, c1, c2, c3] = cols;
+    let [s0, s1, s2, s3] = scalars;
+    let c0 = &c0[..m];
+    let c1 = &c1[..m];
+    let c2 = &c2[..m];
+    let c3 = &c3[..m];
+    for i in 0..m {
+        y[i] = (((y[i] + s0 * c0[i]) + s1 * c1[i]) + s2 * c2[i]) + s3 * c3[i];
     }
 }
 
