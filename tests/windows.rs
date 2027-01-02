@@ -489,3 +489,111 @@ fn test_windows_with_stride_on_inverted_axis()
             arr2(&[[6, 5], [2, 1]]),
         ]);
 }
+
+#[test]
+fn windows_into_view()
+{
+    let arr = array![[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]];
+    let windows = arr.windows([2, 3]).into_view();
+    assert_eq!(windows.shape(), &[2, 2, 2, 3]);
+    assert_eq!(
+        windows.slice(s![0, 0, .., ..]),
+        aview2(&[[0, 1, 2], [4, 5, 6]])
+    );
+    assert_eq!(
+        windows.slice(s![0, 1, .., ..]),
+        aview2(&[[1, 2, 3], [5, 6, 7]])
+    );
+    assert_eq!(
+        windows.slice(s![1, 0, .., ..]),
+        aview2(&[[4, 5, 6], [8, 9, 10]])
+    );
+    assert_eq!(
+        windows.slice(s![1, 1, .., ..]),
+        aview2(&[[5, 6, 7], [9, 10, 11]])
+    );
+}
+
+#[test]
+fn windows_into_view_matches_iteration()
+{
+    let arr = Array::from_iter(0..24)
+        .into_shape_with_order((2, 3, 4))
+        .unwrap();
+    let windows = arr.windows((2, 2, 2));
+    let view = windows.clone().into_view();
+    assert_eq!(view.shape(), &[1, 2, 3, 2, 2, 2]);
+    for (i, window) in windows.into_iter().enumerate() {
+        let (a, b, c) = (i / 6, (i / 3) % 2, i % 3);
+        assert_eq!(view.slice(s![a, b, c, .., .., ..]), window);
+    }
+}
+
+#[test]
+fn windows_with_stride_into_view()
+{
+    let arr = array![
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [8, 9, 10, 11],
+        [12, 13, 14, 15]
+    ];
+    let windows = arr.windows_with_stride((2, 2), (2, 2)).into_view();
+    assert_eq!(windows.shape(), &[2, 2, 2, 2]);
+    assert_eq!(windows.slice(s![0, 0, .., ..]), arr.slice(s![0..2, 0..2]));
+    assert_eq!(windows.slice(s![0, 1, .., ..]), arr.slice(s![0..2, 2..4]));
+    assert_eq!(windows.slice(s![1, 0, .., ..]), arr.slice(s![2..4, 0..2]));
+    assert_eq!(windows.slice(s![1, 1, .., ..]), arr.slice(s![2..4, 2..4]));
+}
+
+#[test]
+fn windows_into_view_dynamic()
+{
+    let arr = Array::from_iter(0..6)
+        .into_shape_with_order(IxDyn(&[2, 3]))
+        .unwrap();
+    let windows = arr.windows(IxDyn(&[2, 1])).into_view();
+    assert_eq!(windows.shape(), &[1, 3, 2, 1]);
+    assert_eq!(windows.slice(s![0, 1, .., ..]), aview2(&[[1], [4]]));
+}
+
+#[test]
+fn windows_into_view_oversized()
+{
+    let arr = Array::from_iter(0..4)
+        .into_shape_with_order((2, 2))
+        .unwrap();
+    let windows = arr.windows((3, 3)).into_view();
+    assert_eq!(windows.shape(), &[0, 0, 3, 3]);
+    assert_eq!(windows.len(), 0);
+}
+
+#[test]
+fn windows_into_view_empty_slice_is_safe()
+{
+    let arr = array![[0, 1], [2, 3]];
+    let windows = arr.windows((3, 3)).into_view();
+    assert_eq!(windows.shape(), &[0, 0, 3, 3]);
+    assert_eq!(windows.slice(s![.., .., 2, 2]).shape(), &[0, 0]);
+}
+
+#[test]
+fn windows_into_view_inverted_axis()
+{
+    let mut arr = Array::from_iter(1..17)
+        .into_shape_with_order((4, 4))
+        .unwrap();
+    arr.invert_axis(Axis(0));
+    let windows = arr.windows((2, 2)).into_view();
+    assert_eq!(windows.shape(), &[3, 3, 2, 2]);
+    assert_eq!(windows.slice(s![0, 0, .., ..]), arr.slice(s![0..2, 0..2]));
+    assert_eq!(windows.slice(s![2, 2, .., ..]), arr.slice(s![2..4, 2..4]));
+}
+
+#[test]
+#[should_panic]
+fn windows_into_view_overflow()
+{
+    let arr = array![[0, 1], [2, 3]];
+    let _ = arr.windows((usize::MAX, 1)).into_view();
+}

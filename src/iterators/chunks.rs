@@ -1,7 +1,10 @@
 use std::marker::PhantomData;
 
+use super::assert_valid_dim_strides;
+use super::concat_axes;
 use crate::imp_prelude::*;
 use crate::Baseiter;
+use crate::DimAdd;
 use crate::IntoDimension;
 use crate::{Layout, NdProducer};
 
@@ -70,6 +73,43 @@ impl<'a, A, D: Dimension> ExactChunks<'a, A, D>
             chunk,
             inner_strides,
         }
+    }
+
+    /// Returns a view such that the outer axes are the iteration axes and the
+    /// inner axes are the axes of the chunks.
+    ///
+    /// The outer axes have the shape of the chunk iterator and the inner axes
+    /// have the shape of the chunks.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use ndarray::{array, s};
+    ///
+    /// let arr = array![
+    ///     [0, 1, 2, 3],
+    ///     [4, 5, 6, 7],
+    ///     [8, 9, 10, 11],
+    ///     [12, 13, 14, 15],
+    /// ];
+    /// let chunks = arr.exact_chunks((2, 2)).into_view();
+    /// assert_eq!(chunks.shape(), &[2, 2, 2, 2]);
+    /// assert_eq!(chunks.slice(s![0, 0, .., ..]), arr.slice(s![0..2, 0..2]));
+    /// assert_eq!(chunks.slice(s![0, 1, .., ..]), arr.slice(s![0..2, 2..4]));
+    /// assert_eq!(chunks.slice(s![1, 0, .., ..]), arr.slice(s![2..4, 0..2]));
+    /// assert_eq!(chunks.slice(s![1, 1, .., ..]), arr.slice(s![2..4, 2..4]));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the resulting view shape or stride offset overflows
+    /// `isize::MAX`.
+    pub fn into_view(self) -> ArrayView<'a, A, <D as DimAdd<D>>::Output>
+    {
+        let (dim, strides) =
+            concat_axes(&self.base.parts.dim, &self.chunk, &self.base.parts.strides, &self.inner_strides);
+        assert_valid_dim_strides::<A, _>(&dim, &strides);
+        unsafe { ArrayView::new(self.base.parts.ptr, dim, strides) }
     }
 }
 
@@ -169,6 +209,51 @@ impl<'a, A, D: Dimension> ExactChunksMut<'a, A, D>
             chunk,
             inner_strides,
         }
+    }
+
+    /// Returns a mutable view such that the outer axes are the iteration axes
+    /// and the inner axes are the axes of the chunks.
+    ///
+    /// The outer axes have the shape of the chunk iterator and the inner axes
+    /// have the shape of the chunks.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use ndarray::{array, s};
+    ///
+    /// let mut arr = array![
+    ///     [0, 0, 0, 0],
+    ///     [0, 0, 0, 0],
+    ///     [0, 0, 0, 0],
+    ///     [0, 0, 0, 0],
+    /// ];
+    /// let mut chunks = arr.exact_chunks_mut((2, 2)).into_view_mut();
+    /// assert_eq!(chunks.shape(), &[2, 2, 2, 2]);
+    /// chunks.slice_mut(s![0, 0, .., ..]).fill(1);
+    /// chunks.slice_mut(s![1, 1, .., ..]).fill(2);
+    /// drop(chunks);
+    /// assert_eq!(
+    ///     arr,
+    ///     array![
+    ///         [1, 1, 0, 0],
+    ///         [1, 1, 0, 0],
+    ///         [0, 0, 2, 2],
+    ///         [0, 0, 2, 2],
+    ///     ]
+    /// );
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics if the resulting view shape or stride offset overflows
+    /// `isize::MAX`.
+    pub fn into_view_mut(self) -> ArrayViewMut<'a, A, <D as DimAdd<D>>::Output>
+    {
+        let (dim, strides) =
+            concat_axes(&self.base.parts.dim, &self.chunk, &self.base.parts.strides, &self.inner_strides);
+        assert_valid_dim_strides::<A, _>(&dim, &strides);
+        unsafe { ArrayViewMut::new(self.base.parts.ptr, dim, strides) }
     }
 }
 

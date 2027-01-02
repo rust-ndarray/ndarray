@@ -24,6 +24,7 @@ use std::ptr::NonNull;
 #[allow(unused_imports)] // Needed for Rust 1.64
 use rawpointer::PointerExt;
 
+use crate::DimAdd;
 use crate::Ix1;
 
 use super::{ArrayBase, ArrayView, ArrayViewMut, Axis, Data, NdProducer, RemoveAxis};
@@ -35,6 +36,38 @@ pub use self::lanes::{Lanes, LanesMut};
 pub use self::windows::{AxisWindows, Windows};
 
 use std::slice::{self, Iter as SliceIter, IterMut as SliceIterMut};
+
+/// Concatenates the outer (iteration) and inner (window or chunk) dimensions
+/// and strides into a single dimension and stride array.
+pub(crate) fn concat_axes<D>(
+    outer: &D, inner: &D, outer_strides: &D, inner_strides: &D,
+) -> (<D as DimAdd<D>>::Output, <D as DimAdd<D>>::Output)
+where D: Dimension
+{
+    let outer_ndim = outer.ndim();
+    let out_ndim = outer_ndim + inner.ndim();
+
+    let mut dim = <D as DimAdd<D>>::Output::zeros(out_ndim);
+    dim.slice_mut()[..outer_ndim].copy_from_slice(outer.slice());
+    dim.slice_mut()[outer_ndim..].copy_from_slice(inner.slice());
+
+    let mut strides = <D as DimAdd<D>>::Output::zeros(out_ndim);
+    if !dim.slice().contains(&0) {
+        strides.slice_mut()[..outer_ndim].copy_from_slice(outer_strides.slice());
+        strides.slice_mut()[outer_ndim..].copy_from_slice(inner_strides.slice());
+    }
+
+    (dim, strides)
+}
+
+/// Panics if the dimension and strides overflow `isize::MAX`.
+pub(crate) fn assert_valid_dim_strides<A, D>(dim: &D, strides: &D)
+where D: Dimension
+{
+    if let Err(error) = crate::dimension::max_abs_offset_check_overflow::<A, _>(dim, strides) {
+        panic!("cannot create view: shape or stride offset overflow: {error:?}");
+    }
+}
 
 /// Base for iterators over all axes.
 ///
