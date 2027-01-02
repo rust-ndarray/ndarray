@@ -16,8 +16,44 @@ pub struct Geomspace<F>
     sign: F,
     start: F,
     step: F,
+    first: F,
+    last: F,
+    last_index: usize,
     index: usize,
     len: usize,
+}
+
+impl<F> Geomspace<F>
+where F: Float
+{
+    #[inline]
+    fn value_at(&self, i: usize) -> F
+    {
+        // Keep the existing logarithmic computation for non-finite inputs.
+        if !self.first.is_finite() || !self.last.is_finite() {
+            return self.sign * (self.start + self.step * F::from(i).unwrap()).exp();
+        }
+
+        // Preserve the supplied endpoints rather than round-tripping them
+        // through ln and exp. The first endpoint also wins for length one.
+        if i == 0 {
+            return self.first;
+        }
+        if i == self.last_index {
+            return self.last;
+        }
+
+        let value = self.sign * (self.start + self.step * F::from(i).unwrap()).exp();
+        // Rounding can put an otherwise finite intermediate value outside
+        // the endpoint range (including overflow when an endpoint is MAX).
+        if value > self.first && value > self.last {
+            self.first.max(self.last)
+        } else if value < self.first && value < self.last {
+            self.first.min(self.last)
+        } else {
+            value
+        }
+    }
 }
 
 impl<F> Iterator for Geomspace<F>
@@ -34,8 +70,7 @@ where F: Float
             // Calculate the value just like numpy.linspace does
             let i = self.index;
             self.index += 1;
-            let exponent = self.start + self.step * F::from(i).unwrap();
-            Some(self.sign * exponent.exp())
+            Some(self.value_at(i))
         }
     }
 
@@ -59,8 +94,7 @@ where F: Float
             // Calculate the value just like numpy.linspace does
             self.len -= 1;
             let i = self.len;
-            let exponent = self.start + self.step * F::from(i).unwrap();
-            Some(self.sign * exponent.exp())
+            Some(self.value_at(i))
         }
     }
 }
@@ -99,6 +133,9 @@ where F: Float
         sign: a.signum(),
         start: log_a,
         step,
+        first: a,
+        last: b,
+        last_index: n.saturating_sub(1),
         index: 0,
         len: n,
     })
@@ -159,6 +196,20 @@ mod tests
         assert!(iter.next_back().is_none());
 
         assert!(iter.size_hint() == (0, Some(0)));
+    }
+
+    #[test]
+    fn mixed_iteration_preserves_exact_endpoints()
+    {
+        let mut iter = geomspace(f32::MAX, 1.0f32, 3).unwrap();
+        assert_eq!(iter.next_back(), Some(1.0));
+        assert_eq!(iter.next(), Some(f32::MAX));
+        assert!(iter.next_back().unwrap().is_finite());
+        assert!(iter.next().is_none());
+
+        let mut iter = geomspace(-2.3f64, -10.3, 1).unwrap();
+        assert_eq!(iter.next_back(), Some(-2.3));
+        assert!(iter.next().is_none());
     }
 
     #[test]
